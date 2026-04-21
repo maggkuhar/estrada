@@ -1,0 +1,153 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>RVC — Загрузка голоса</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { background: #111; color: #eee; font-family: sans-serif; padding: 30px; }
+  h1 { font-size: 22px; margin-bottom: 6px; color: #fff; }
+  .sub { color: #888; font-size: 14px; margin-bottom: 30px; }
+
+  .drop-zone {
+    border: 2px dashed #444;
+    border-radius: 12px;
+    padding: 50px 20px;
+    text-align: center;
+    cursor: pointer;
+    transition: border-color 0.2s, background 0.2s;
+    margin-bottom: 24px;
+  }
+  .drop-zone:hover, .drop-zone.dragover { border-color: #4caf50; background: #1a2e1a; }
+  .drop-zone .icon { font-size: 48px; margin-bottom: 12px; }
+  .drop-zone p { color: #aaa; font-size: 15px; }
+  .drop-zone span { color: #4caf50; }
+  input[type=file] { display: none; }
+
+  .btn {
+    background: #4caf50; color: #fff; border: none;
+    padding: 12px 28px; border-radius: 8px; font-size: 15px;
+    cursor: pointer; display: inline-block;
+  }
+  .btn:disabled { background: #333; color: #666; cursor: default; }
+
+  #queue { margin: 16px 0; }
+  .queue-item { display: flex; justify-content: space-between; align-items: center;
+    background: #1e1e1e; border-radius: 8px; padding: 10px 14px; margin-bottom: 8px; font-size: 14px; }
+  .queue-item .name { color: #ddd; }
+  .queue-item .status { font-size: 13px; color: #888; }
+  .queue-item .status.ok { color: #4caf50; }
+  .queue-item .status.err { color: #e53935; }
+
+  .progress-bar { height: 4px; background: #333; border-radius: 2px; margin: 4px 0 0; overflow: hidden; }
+  .progress-bar .fill { height: 100%; background: #4caf50; width: 0; transition: width 0.3s; }
+
+  h2 { font-size: 16px; margin: 30px 0 12px; color: #ccc; }
+  .file-list { display: flex; flex-wrap: wrap; gap: 10px; }
+  .file-item {
+    background: #1e1e1e; border-radius: 8px; padding: 10px 14px;
+    font-size: 13px; display: flex; align-items: center; gap: 10px;
+  }
+  .file-item .del { color: #e53935; cursor: pointer; font-size: 16px; line-height: 1; }
+  .file-item .del:hover { color: #ff5252; }
+  .empty { color: #555; font-size: 14px; }
+</style>
+</head>
+<body>
+
+<h1>🎙 Загрузка голосовых файлов</h1>
+<p class="sub">Файлы сохраняются в датасет для обучения RVC</p>
+
+<div class="drop-zone" id="dropZone">
+  <div class="icon">📁</div>
+  <p>Перетащи файлы сюда или <span>нажми для выбора</span></p>
+  <p style="margin-top:8px; font-size:13px;">WAV, MP3, FLAC, OGG, M4A</p>
+</div>
+<input type="file" id="fileInput" multiple accept=".wav,.mp3,.flac,.ogg,.m4a">
+
+<div id="queue"></div>
+<button class="btn" id="uploadBtn" disabled>Загрузить</button>
+
+<h2>Уже загружено</h2>
+<div class="file-list" id="fileList">
+  {% if files %}
+    {% for f in files %}
+    <div class="file-item" id="fi-{{ loop.index }}">
+      <span>🎵 {{ f }}</span>
+      <span class="del" onclick="deleteFile('{{ f }}', 'fi-{{ loop.index }}')">✕</span>
+    </div>
+    {% endfor %}
+  {% else %}
+    <p class="empty">Файлов пока нет</p>
+  {% endif %}
+</div>
+
+<script>
+const dropZone = document.getElementById("dropZone");
+const fileInput = document.getElementById("fileInput");
+const queue = document.getElementById("queue");
+const uploadBtn = document.getElementById("uploadBtn");
+let selectedFiles = [];
+
+dropZone.addEventListener("click", () => fileInput.click());
+fileInput.addEventListener("change", () => setFiles(fileInput.files));
+dropZone.addEventListener("dragover", e => { e.preventDefault(); dropZone.classList.add("dragover"); });
+dropZone.addEventListener("dragleave", () => dropZone.classList.remove("dragover"));
+dropZone.addEventListener("drop", e => { e.preventDefault(); dropZone.classList.remove("dragover"); setFiles(e.dataTransfer.files); });
+
+function setFiles(files) {
+  selectedFiles = Array.from(files);
+  queue.innerHTML = "";
+  selectedFiles.forEach((f, i) => {
+    queue.innerHTML += `<div class="queue-item" id="qi-${i}">
+      <div><div class="name">${f.name}</div><div class="progress-bar"><div class="fill" id="pb-${i}"></div></div></div>
+      <div class="status" id="st-${i}">${(f.size/1024/1024).toFixed(1)} МБ</div>
+    </div>`;
+  });
+  uploadBtn.disabled = selectedFiles.length === 0;
+}
+
+uploadBtn.addEventListener("click", async () => {
+  uploadBtn.disabled = true;
+  for (let i = 0; i < selectedFiles.length; i++) {
+    const fd = new FormData();
+    fd.append("files", selectedFiles[i]);
+    document.getElementById("pb-"+i).style.width = "50%";
+    document.getElementById("st-"+i).textContent = "Загружаю...";
+    try {
+      const r = await fetch("/rvc/upload", { method: "POST", body: fd });
+      const data = await r.json();
+      document.getElementById("pb-"+i).style.width = "100%";
+      if (data.uploaded.length > 0) {
+        document.getElementById("st-"+i).textContent = "✓ Загружено";
+        document.getElementById("st-"+i).className = "status ok";
+        addToList(data.uploaded[0]);
+      } else {
+        document.getElementById("st-"+i).textContent = "✗ Ошибка формата";
+        document.getElementById("st-"+i).className = "status err";
+      }
+    } catch(e) {
+      document.getElementById("st-"+i).textContent = "✗ Ошибка";
+      document.getElementById("st-"+i).className = "status err";
+    }
+  }
+});
+
+function addToList(name) {
+  const list = document.getElementById("fileList");
+  const empty = list.querySelector(".empty");
+  if (empty) empty.remove();
+  const id = "fi-" + Date.now();
+  list.innerHTML += `<div class="file-item" id="${id}"><span>🎵 ${name}</span><span class="del" onclick="deleteFile('${name}','${id}')">✕</span></div>`;
+}
+
+async function deleteFile(name, elemId) {
+  if (!confirm("Удалить " + name + "?")) return;
+  const r = await fetch("/rvc/delete", { method: "POST", headers: {"Content-Type":"application/json"}, body: JSON.stringify({filename: name}) });
+  const data = await r.json();
+  if (data.ok) document.getElementById(elemId)?.remove();
+}
+</script>
+</body>
+</html>
