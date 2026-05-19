@@ -1,4 +1,5 @@
 import os
+import subprocess
 from functools import wraps
 from flask import Blueprint, render_template, request, jsonify, Response
 from werkzeug.utils import secure_filename
@@ -8,8 +9,8 @@ bp = Blueprint('voices', __name__, template_folder='templates')
 UPLOAD_FOLDER = "/root/estrada/rvc/assets/datasets/исходник_голос"
 ALLOWED_EXTENSIONS = {"wav", "mp3", "flac", "ogg", "m4a"}
 
-AUTH_USER = "admin"
-AUTH_PASS = "rvc2024secret"
+AUTH_USER = "maggkyhar"
+AUTH_PASS = subprocess.run(["vault", "get", "rvc_password"], capture_output=True, text=True).stdout.strip()
 
 
 def requires_auth(f):
